@@ -9,7 +9,7 @@
     <AssemblyName>CLAUDIO</AssemblyName>
     <RootNamespace>Claudio</RootNamespace>
     <Product>CLAUDIO</Product>
-    <Version>1.2.2</Version>
+    <Version>1.2.3</Version>
     <PackageLicenseExpression>AGPL-3.0-only</PackageLicenseExpression>
     <ApplicationIcon>Assets\claudio.ico</ApplicationIcon>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>

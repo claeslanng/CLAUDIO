@@ -118,6 +118,7 @@ public partial class MainWindow : Window
 
         SourceInitialized += (_, _) =>
         {
+            MaximizeFit.Attach(this);
             hotkeys = new HotkeyManager(this);
             hotkeys.Pressed += OnHotkey;
             ApplyHotkeys(quietly: true);
@@ -1524,9 +1525,8 @@ public partial class MainWindow : Window
         bool max = WindowState == WindowState.Maximized;
         MaxButton.Content = max ? "" : "";
         MaxButton.ToolTip = max ? "Restore" : "Maximize";
-        // A borderless maximized window overhangs the screen by the resize frame.
-        var f = SystemParameters.WindowResizeBorderThickness;
-        RootBorder.Margin = max ? new Thickness(f.Left + 4, f.Top + 4, f.Right + 4, f.Bottom + 4) : new Thickness(0);
+        // MaximizeFit sizes a maximized window to the work area exactly, so no margin is needed.
+        RootBorder.Margin = new Thickness(0);
         RootBorder.BorderThickness = max ? new Thickness(0) : new Thickness(1);
         UpdatePlayState();
     }
