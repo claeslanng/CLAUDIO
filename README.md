@@ -12,7 +12,7 @@ Download: https://claeslanng.shop/apps/#claudio
 - Keys shown in Mixed In Key's Camelot colors (reads Camelot, Open Key and musical keys from the tags).
   While a track plays, every track that mixes in key with it (same key, ±1, relative major/minor) is shown in green.
 - Two-lane waveform: the whole track on top, a zoomable view below. Five styles (Classic, Scope, Spectrum, RGB, Bars),
-  zoomable down to the single wave, with an optional follow mode.
+  zoomable down to the single wave with a smooth animated zoom, and an optional follow mode.
 - Jump 4/8/16/32 bars on the beat (Shift+Left/Right) and to the next drop (D), using the BPM tag.
 - Mini player (Ctrl+M): an always-on-top strip with transport, cover, key, BPM, waveform and time left.
 - Album art, and a status bar with the selection (count, time, size), the playing track (time, key, BPM) and the totals.
@@ -48,6 +48,7 @@ Playlist, settings and the waveform cache live in `%LOCALAPPDATA%\CLAUDIO`.
 
 | Version | Date | Changes |
 |---|---|---|
+| 1.2.1 | 2026-12-17 | Smooth animated zoom in the waveform; icons in the column headers; Key sorts around the Camelot wheel |
 | 1.2.0 | 2026-12-17 | Crates with rekordbox/M3U8 export; Camelot key colors and green key matches; two-lane waveform; bar and drop jumps; mini player; album art; even volume; duplicates, find moved files, undo; update check |
 | 1.1.0 | 2026-12-17 | Drag selected tracks out to other apps; status bar with selection count, time and size |
 | 1.0.0 | 2026-12-04 | First release |

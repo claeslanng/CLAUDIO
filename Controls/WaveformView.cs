@@ -134,6 +134,7 @@ public sealed class WaveformView : FrameworkElement
 
     public void SetTrack(WaveformData? d, double seconds)
     {
+        StopAnimation();
         data = d;
         duration = seconds;
         position = 0;
@@ -157,7 +158,7 @@ public sealed class WaveformView : FrameworkElement
         position = seconds;
         // Paused because you looked elsewhere: resume once the playhead reaches your view.
         if (followPaused && PlayheadInView()) followPaused = false;
-        if (follow && !followPaused && IsZoomed && !dragging)
+        if (follow && !followPaused && IsZoomed && !dragging && !animating)
         {
             double pb = position * Bps, s = Start, sp = Span;
             if (pb > s + sp * 0.92 || pb < s)
@@ -179,11 +180,9 @@ public sealed class WaveformView : FrameworkElement
 
     public void ResetZoom()
     {
-        viewStart = 0;
-        viewSpan = 0;
         followPaused = false;
-        mainDirty = true;
-        InvalidateVisual();
+        if (data == null || !IsZoomed) { StopAnimation(); viewStart = 0; viewSpan = 0; mainDirty = true; InvalidateVisual(); return; }
+        AnimateTo(Full, toStart: 0);
     }
 
     protected override void OnRenderSizeChanged(SizeChangedInfo sizeInfo)
@@ -599,6 +598,7 @@ public sealed class WaveformView : FrameworkElement
             e.Handled = true;
             return;
         }
+        StopAnimation();
         dragging = true;
         dragMoved = false;
         suppressClick = false;
@@ -661,18 +661,65 @@ public sealed class WaveformView : FrameworkElement
         if (data == null || compact) return;
         var p = e.GetPosition(this);
         double f = Math.Clamp(p.X / ActualWidth, 0, 1);
-        double anchor = Start + f * Span;
-        double steps = e.Delta / 120.0;
-        double ns = Span * Math.Pow(0.8, steps);
+        // Keep the spot under the mouse still; successive wheel steps build on where the zoom is heading.
+        double fromSpan = Span;
+        double baseSpan = animating ? animToSpan : fromSpan;
+        double ns = baseSpan * Math.Pow(0.8, e.Delta / 120.0);
         ns = Math.Clamp(ns, Math.Min(Full, MinSpanSeconds * Bps), Full);
-        viewSpan = ns;
-        viewStart = anchor - f * ns;
+        AnimateTo(ns, anchorFraction: f, anchorBin: Start + f * fromSpan);
+        e.Handled = true;
+    }
+
+    // ---------------------------------------------------------------- smooth zoom
+
+    const double ZoomMs = 160;
+    bool animating;
+    double animFromSpan, animToSpan, animFromStart, animToStart, animAnchorF, animAnchorBin;
+    bool animAnchored;
+    DateTime animStartTime;
+
+    /// <summary>Glides the view to a new span: around a fixed point (wheel) or to a given start (reset).</summary>
+    void AnimateTo(double toSpan, double anchorFraction = 0, double anchorBin = 0, double? toStart = null)
+    {
+        animFromSpan = Span;
+        animFromStart = Start;
+        animToSpan = toSpan;
+        animAnchored = toStart == null;
+        animAnchorF = anchorFraction;
+        animAnchorBin = anchorBin;
+        animToStart = toStart ?? anchorBin - anchorFraction * toSpan;
+        animStartTime = DateTime.UtcNow;
+        if (!animating)
+        {
+            animating = true;
+            CompositionTarget.Rendering += OnAnimFrame;
+        }
+    }
+
+    void StopAnimation()
+    {
+        if (!animating) return;
+        animating = false;
+        CompositionTarget.Rendering -= OnAnimFrame;
+    }
+
+    void OnAnimFrame(object? sender, EventArgs e)
+    {
+        double t = Math.Clamp((DateTime.UtcNow - animStartTime).TotalMilliseconds / ZoomMs, 0, 1);
+        double k = 1 - Math.Pow(1 - t, 3);                       // ease out
+        // Interpolate the span in log space: zooming feels even at every level.
+        double span = Math.Exp(Math.Log(animFromSpan) + (Math.Log(animToSpan) - Math.Log(animFromSpan)) * k);
+        viewSpan = span;
+        viewStart = animAnchored ? animAnchorBin - animAnchorF * span : animFromStart + (animToStart - animFromStart) * k;
         ClampView();
-        if (!IsZoomed) followPaused = false;
-        else UserMovedView();
         mainDirty = true;
         InvalidateVisual();
-        e.Handled = true;
+        if (t >= 1)
+        {
+            StopAnimation();
+            if (!IsZoomed) { viewSpan = 0; followPaused = false; }
+            else UserMovedView();
+        }
     }
 
     void SeekFromOverview(double x)

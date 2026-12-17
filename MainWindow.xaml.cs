@@ -31,9 +31,9 @@ public partial class MainWindow : Window
             (a, b) => { int c = Text.Compare(a.Artist, b.Artist); return c != 0 ? c : Text.Compare(a.DisplayTitle, b.DisplayTitle); }),
         new("title", "Title", "Title", nameof(Track.DisplayTitle), 280, true, TextAlignment.Left, (a, b) => Text.Compare(a.DisplayTitle, b.DisplayTitle)),
         new("album", "Album", "Album", nameof(Track.Album), 170, false, TextAlignment.Left, (a, b) => Text.Compare(a.Album, b.Album)),
-        new("time", "Time", "Time", nameof(Track.DurationText), 56, true, TextAlignment.Right, (a, b) => a.Duration.CompareTo(b.Duration)),
-        new("key", "Key", "Key", nameof(Track.Key), 48, true, TextAlignment.Left, CompareKey),
-        new("bpm", "BPM", "BPM", nameof(Track.BpmText), 52, true, TextAlignment.Right, (a, b) => a.Bpm.CompareTo(b.Bpm)),
+        new("time", "Time", "Time", nameof(Track.DurationText), 70, true, TextAlignment.Right, (a, b) => a.Duration.CompareTo(b.Duration)),
+        new("key", "Key", "Key", nameof(Track.Key), 66, true, TextAlignment.Left, CompareKey),
+        new("bpm", "BPM", "BPM", nameof(Track.BpmText), 68, true, TextAlignment.Right, (a, b) => a.Bpm.CompareTo(b.Bpm)),
         new("comment", "Comment", "Comment", nameof(Track.Comment), 180, false, TextAlignment.Left, (a, b) => Text.Compare(a.Comment, b.Comment)),
         new("added", "Date added", "Date added", nameof(Track.DateAddedText), 120, false, TextAlignment.Left, (a, b) => a.DateAdded.CompareTo(b.DateAdded)),
         new("file", "File name", "File name", nameof(Track.FileName), 260, false, TextAlignment.Left, (a, b) => Text.Compare(a.FileName, b.FileName)),
@@ -399,18 +399,12 @@ public partial class MainWindow : Window
     string? sortColumn;
     bool sortDesc;
 
+    /// <summary>Sorts around the Camelot wheel (1A, 1B, 2A …) whatever notation the tag uses; unreadable keys last.</summary>
     static int CompareKey(Track a, Track b)
     {
-        static (int n, string rest) Parse(string k)
-        {
-            int i = 0;
-            while (i < k.Length && char.IsDigit(k[i])) i++;
-            return i > 0 && int.TryParse(k[..i], out var n) ? (n, k[i..]) : (int.MaxValue, k);
-        }
-        var (an, ar) = Parse(a.Key);
-        var (bn, br) = Parse(b.Key);
-        int c = an.CompareTo(bn);
-        return c != 0 ? c : Text.Compare(ar, br);
+        static int Rank(Track t) => Camelot.Parse(t.Key) is { } k ? k.Number * 2 + (k.Major ? 1 : 0) : int.MaxValue;
+        int c = Rank(a).CompareTo(Rank(b));
+        return c != 0 ? c : Text.Compare(a.Key, b.Key);
     }
 
     bool FilterTrack(object o)
@@ -445,14 +439,49 @@ public partial class MainWindow : Window
         {
             var col = new GridViewColumn
             {
-                Header = def.Header,
-                Width = set.Width >= 20 ? set.Width : def.Width,
+                Header = HeaderFor(def, null),
+                // Saved widths are kept, but never narrower than the header (icon, name and sort arrow) needs.
+                Width = Math.Max(set.Width >= 20 ? set.Width : def.Width, MinHeaderWidth(def)),
                 CellTemplate = MakeTemplate(def),
             };
             columns[def.Id] = col;
             columnDefs[col] = def;
             if (set.Visible) GridV.Columns.Add(col);
         }
+    }
+
+    // Segoe MDL2 Assets glyphs for each column's header.
+    static readonly Dictionary<string, string> HeaderIcons = new()
+    {
+        ["artist"] = "\uE77B",   // person
+        ["title"] = "\uEC4F",    // music note
+        ["album"] = "\uE93C",    // album
+        ["time"] = "\uE121",     // clock
+        ["key"] = "\uE192",      // key
+        ["bpm"] = "\uE95E",      // heartbeat
+        ["comment"] = "\uE90A",  // speech bubble
+        ["added"] = "\uE787",    // calendar
+        ["file"] = "\uE8A5",     // document
+    };
+
+    static double MinHeaderWidth(ColumnDef d) => d.Id switch { "time" => 70, "key" => 66, "bpm" => 68, _ => 20 };
+
+    /// <summary>A column header: small icon, name, and the sort arrow when sorted by it.</summary>
+    static object HeaderFor(ColumnDef d, string? sortArrow)
+    {
+        if (!HeaderIcons.TryGetValue(d.Id, out var glyph))
+            return sortArrow == null ? d.Header : $"{d.Header} {sortArrow}";
+        var panel = new StackPanel { Orientation = Orientation.Horizontal };
+        var icon = new TextBlock
+        {
+            Text = glyph, FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 10,
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 1, 5, 0), Opacity = 0.85,
+        };
+        panel.Children.Add(icon);
+        panel.Children.Add(new TextBlock { Text = d.Header, VerticalAlignment = VerticalAlignment.Center });
+        if (sortArrow != null)
+            panel.Children.Add(new TextBlock { Text = sortArrow, FontSize = 8, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(5, 1, 0, 0) });
+        return panel;
     }
 
     DataTemplate MakeTemplate(ColumnDef d)
@@ -507,7 +536,7 @@ public partial class MainWindow : Window
     {
         ScheduleSettingsSave();
         foreach (var (col, def) in columnDefs)
-            col.Header = def.Id == sortColumn ? def.Header + (sortDesc ? "  ▼" : "  ▲") : def.Header;
+            col.Header = HeaderFor(def, def.Id == sortColumn ? (sortDesc ? "▼" : "▲") : null);
         var d = Defs.FirstOrDefault(x => x.Id == sortColumn);
         view.CustomSort = d == null ? null : new TrackComparer(d.Compare, sortDesc);
     }
