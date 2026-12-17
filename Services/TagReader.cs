@@ -52,6 +52,26 @@ public static class TagReader
         return Math.Round(bpm, 1);
     }
 
+    /// <summary>The embedded cover picture, decoded small and frozen (safe to make on any thread). Null if none.</summary>
+    public static System.Windows.Media.Imaging.BitmapSource? ReadArt(string path, int size = 300)
+    {
+        try
+        {
+            using var f = TagLib.File.Create(path);
+            var pic = f.Tag.Pictures.FirstOrDefault(p => p.Type == TagLib.PictureType.FrontCover) ?? f.Tag.Pictures.FirstOrDefault();
+            if (pic == null || pic.Data.Count == 0) return null;
+            var img = new System.Windows.Media.Imaging.BitmapImage();
+            img.BeginInit();
+            img.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+            img.DecodePixelWidth = size;
+            img.StreamSource = new MemoryStream(pic.Data.Data);
+            img.EndInit();
+            img.Freeze();
+            return img;
+        }
+        catch { return null; }
+    }
+
     public static void ReadAll(IReadOnlyList<Track> tracks)
     {
         Parallel.ForEach(tracks, new ParallelOptions { MaxDegreeOfParallelism = 2 }, Read);

@@ -81,6 +81,8 @@ public sealed record Theme(
         B("AccentBrightBrush", AccentBright);
         B("StarBrush", IsLight ? C("#E0A800") : C("#FFC107"));
         B("HoverBrush", Mix(Bg, Text, 0.04));
+        // Tracks that mix in key with the playing one.
+        B("MatchBrush", Mix(Bg, IsLight ? C("#2E9E44") : C("#3DDC6A"), IsLight ? 0.2 : 0.17));
         B("HoverStrongBrush", Mix(Panel, Text, 0.08));
         B("PressedBrush", Mix(Panel, Text, 0.15));
         B("SelectBrush", Mix(Bg, Text, 0.09));

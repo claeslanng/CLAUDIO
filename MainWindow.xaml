@@ -40,8 +40,12 @@
                         Content="&#xE700;" ToolTip="Menu" WindowChrome.IsHitTestVisibleInChrome="True" Click="MenuButton_Click"/>
                 <TextBlock x:Name="TitleText" Grid.Column="2" Text="CLAUDIO" VerticalAlignment="Center" Margin="8,0"
                            TextTrimming="CharacterEllipsis" FontWeight="SemiBold"/>
-                <Button x:Name="PinButton" Grid.Column="3" Style="{StaticResource ChromeButton}" FontSize="13" Content="&#xE718;"
-                        WindowChrome.IsHitTestVisibleInChrome="True" Click="Pin_Click"/>
+                <StackPanel Grid.Column="3" Orientation="Horizontal">
+                    <Button x:Name="MiniButton" Style="{StaticResource ChromeButton}" FontSize="13" Content="&#xE73F;"
+                            ToolTip="Mini player  (Ctrl+M)" WindowChrome.IsHitTestVisibleInChrome="True" Click="Mini_Click"/>
+                    <Button x:Name="PinButton" Style="{StaticResource ChromeButton}" FontSize="13" Content="&#xE718;"
+                            WindowChrome.IsHitTestVisibleInChrome="True" Click="Pin_Click"/>
+                </StackPanel>
                 <Button Grid.Column="4" Style="{StaticResource ChromeButton}" FontSize="13" Content="&#xE713;" ToolTip="Settings"
                         WindowChrome.IsHitTestVisibleInChrome="True" Click="Settings_Click"/>
                 <Button Grid.Column="5" Style="{StaticResource ChromeButton}" Content="&#xE921;" ToolTip="Minimize"
@@ -136,15 +140,59 @@
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
                     <TextBlock x:Name="SelectionText" Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center"
                                Margin="10,0" TextTrimming="CharacterEllipsis" FontSize="12"/>
-                    <TextBlock x:Name="CountText" Grid.Column="1" Foreground="{DynamicResource DimBrush}" VerticalAlignment="Center"
-                               Margin="10,0" FontSize="12"/>
+                    <StackPanel x:Name="NowPanel" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0">
+                        <TextBlock x:Name="NowText" Foreground="{DynamicResource DimBrush}" FontSize="12" VerticalAlignment="Center"/>
+                        <Border x:Name="NowKey" CornerRadius="3" Padding="5,0" Margin="8,0,0,0" VerticalAlignment="Center" Visibility="Collapsed">
+                            <TextBlock x:Name="NowKeyText" FontSize="11" FontWeight="SemiBold"/>
+                        </Border>
+                        <TextBlock x:Name="NowBpm" Foreground="{DynamicResource DimBrush}" FontSize="12" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <TextBlock x:Name="CountText" Grid.Column="2" Foreground="{DynamicResource DimBrush}" VerticalAlignment="Center"
+                               HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" Margin="10,0" FontSize="12"/>
                 </Grid>
 
                 <Grid>
-                    <ListView x:Name="List" SelectionMode="Extended" BorderThickness="0"
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition x:Name="CratesCol" Width="180" MinWidth="120" MaxWidth="360"/>
+                        <ColumnDefinition x:Name="CratesSplitCol" Width="4"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Crates sidebar -->
+                    <DockPanel x:Name="CratesPanel" Background="{DynamicResource PanelBrush}">
+                        <Grid DockPanel.Dock="Top" Height="28" Margin="10,0,2,0">
+                            <TextBlock Text="Crates" Foreground="{DynamicResource DimBrush}" VerticalAlignment="Center"/>
+                            <Button Style="{StaticResource ToolButton}" Content="&#xE710;" HorizontalAlignment="Right" Width="28"
+                                    ToolTip="New crate" Click="NewCrate_Click"/>
+                        </Grid>
+                        <Image x:Name="ArtImage" DockPanel.Dock="Bottom" Margin="10" Stretch="Uniform" MaxHeight="220"
+                               RenderOptions.BitmapScalingMode="HighQuality" Visibility="Collapsed"/>
+                        <ListBox x:Name="CrateList" Background="Transparent" BorderThickness="0" AllowDrop="True"
+                                 ItemContainerStyle="{StaticResource CrateItem}" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 SelectionChanged="CrateList_SelectionChanged" DragOver="CrateList_DragOver" DragLeave="CrateList_DragLeave"
+                                 Drop="CrateList_Drop" PreviewMouseRightButtonDown="CrateList_RightDown">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Grid.Column="1" Text="{Binding Count}" Foreground="{DynamicResource FaintBrush}" Margin="8,0,0,0"/>
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </DockPanel>
+                    <GridSplitter x:Name="CratesSplitter" Grid.Column="1" HorizontalAlignment="Stretch" ResizeDirection="Columns"
+                                  ResizeBehavior="PreviousAndNext" Background="{DynamicResource BgBrush}" Focusable="False"/>
+
+                    <ListView x:Name="List" Grid.Column="2" SelectionMode="Extended" BorderThickness="0"
                               Background="{DynamicResource BgBrush}" Foreground="{DynamicResource TextBrush}"
                               ItemContainerStyle="{StaticResource TrackItem}" IsTextSearchEnabled="False"
                               VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
@@ -156,11 +204,11 @@
                             <GridView x:Name="GridV" AllowsColumnReorder="True"/>
                         </ListView.View>
                     </ListView>
-                    <StackPanel x:Name="EmptyHint" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
-                        <TextBlock Text="Drop music files or folders here" Foreground="{DynamicResource DimBrush}" FontSize="15" HorizontalAlignment="Center"/>
-                        <TextBlock Text="or use the menu  ☰  →  Add files / Add folder" Foreground="{DynamicResource FaintBrush}" Margin="0,6,0,0" HorizontalAlignment="Center"/>
+                    <StackPanel x:Name="EmptyHint" Grid.Column="2" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
+                        <TextBlock x:Name="EmptyTitle" Text="Drop music files or folders here" Foreground="{DynamicResource DimBrush}" FontSize="15" HorizontalAlignment="Center"/>
+                        <TextBlock x:Name="EmptySub" Text="or use the menu  ☰  →  Add files / Add folder" Foreground="{DynamicResource FaintBrush}" Margin="0,6,0,0" HorizontalAlignment="Center"/>
                     </StackPanel>
-                    <Border x:Name="Toast" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,18"
+                    <Border x:Name="Toast" Grid.Column="2" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,18"
                             Background="{DynamicResource TooltipBrush}" BorderBrush="{DynamicResource MenuBorderBrush}" BorderThickness="1" CornerRadius="4" Padding="12,6"
                             Visibility="Collapsed" IsHitTestVisible="False">
                         <TextBlock x:Name="ToastText" TextWrapping="Wrap" MaxWidth="560"/>

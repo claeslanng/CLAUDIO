@@ -7,12 +7,23 @@ Download: https://claeslanng.shop/apps/#claudio
 ## Features
 
 - Plays MP3, WAV, FLAC, AIFF, M4A, AAC, OGG and WMA. Drop in files or folders.
-- Five waveform styles (Classic, Scope, Spectrum, RGB, Bars), zoomable down to the single wave, with an optional follow mode.
-- Playlist columns for artist, title, album, time, key, BPM, comment and date added; widths are remembered.
-- Yellow-star favorites, an ID3 tag editor, delete from playlist or move to the Recycle Bin.
-- Select several tracks and drag them into rekordbox, a DAW or a folder. A status bar shows the selection count, total time and size.
-- Eight themes, global hotkeys, always on top, single instance.
-- Can be the default app for each audio format, with its own file icon per format.
+- Crates in a sidebar: named lists of tracks. Drag tracks onto a crate, or right-click → Add to crate.
+  Export a crate (or all of them) as a rekordbox XML file, or as an M3U8 playlist.
+- Keys shown in Mixed In Key's Camelot colors (reads Camelot, Open Key and musical keys from the tags).
+  While a track plays, every track that mixes in key with it (same key, ±1, relative major/minor) is shown in green.
+- Two-lane waveform: the whole track on top, a zoomable view below. Five styles (Classic, Scope, Spectrum, RGB, Bars),
+  zoomable down to the single wave, with an optional follow mode.
+- Jump 4/8/16/32 bars on the beat (Shift+Left/Right) and to the next drop (D), using the BPM tag.
+- Mini player (Ctrl+M): an always-on-top strip with transport, cover, key, BPM, waveform and time left.
+- Album art, and a status bar with the selection (count, time, size), the playing track (time, key, BPM) and the totals.
+- Even out volume: each track's loudness is measured the first time it plays, and loud masters are turned down to match.
+- Find duplicates, find moved files in a folder, remove missing files, and Ctrl+Z to undo removals.
+- Select several tracks and drag them into rekordbox, a DAW or a folder.
+- Yellow-star favorites, an ID3 tag editor, columns that remember their width, eight themes, global hotkeys,
+  always on top, single instance, and per-format file icons when CLAUDIO is the default player.
+- Checks claeslanng.shop once a day for a new version (Settings file: `CheckForUpdates`).
+
+Key and BPM are read from the tags, not analysed: use Mixed In Key (or similar) to write them.
 
 ## Build
 
@@ -37,6 +48,7 @@ Playlist, settings and the waveform cache live in `%LOCALAPPDATA%\CLAUDIO`.
 
 | Version | Date | Changes |
 |---|---|---|
+| 1.2.0 | 2026-12-17 | Crates with rekordbox/M3U8 export; Camelot key colors and green key matches; two-lane waveform; bar and drop jumps; mini player; album art; even volume; duplicates, find moved files, undo; update check |
 | 1.1.0 | 2026-12-17 | Drag selected tracks out to other apps; status bar with selection count, time and size |
 | 1.0.0 | 2026-12-04 | First release |
 

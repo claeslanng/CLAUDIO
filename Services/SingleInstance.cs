@@ -12,7 +12,7 @@ public static class SingleInstance
 {
     // Stable per user (string.GetHashCode differs between processes).
     static readonly string Id = "CLAUDIO-" + Convert.ToHexString(
-        System.Security.Cryptography.SHA1.HashData(Encoding.UTF8.GetBytes(Environment.UserDomainName + "\\" + Environment.UserName)))[..12];
+        System.Security.Cryptography.SHA1.HashData(Encoding.UTF8.GetBytes(Environment.UserDomainName + "\\" + Environment.UserName + AppPaths.Profile)))[..12];
     static readonly string PipeName = Id + "-open";
     static Mutex? mutex;
     static CancellationTokenSource? serverCts;

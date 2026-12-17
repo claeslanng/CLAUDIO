@@ -15,7 +15,7 @@ namespace Claudio.Controls;
 /// </summary>
 public sealed class WaveformView : FrameworkElement
 {
-    const double OverviewHeight = 28;
+    const double OverviewHeight = 40;
     const int Bps = WaveformData.BinsPerSecond;
     const double MinSpanSeconds = 0.25;
 
@@ -194,93 +194,111 @@ public sealed class WaveformView : FrameworkElement
 
     // ---------------------------------------------------------------- rendering
 
+    /// <summary>Mini-player look: one lane showing the whole track, click or drag to seek, no labels.</summary>
+    public bool Compact
+    {
+        get => compact;
+        set { compact = value; viewStart = 0; viewSpan = 0; mainDirty = ovDirty = true; InvalidateVisual(); }
+    }
+    bool compact;
+
+    double OvBand => compact ? 0 : OverviewHeight;   // overview lane + its 1 px separator, at the top
+
     protected override void OnRender(DrawingContext dc)
     {
         double w = ActualWidth, h = ActualHeight;
-        if (w < 4 || h < OverviewHeight + 10) return;
-        double mh = h - OverviewHeight;
+        double my = OvBand, mh = h - my;
+        if (w < 4 || mh < 10) return;
         var dpi = VisualTreeHelper.GetDpi(this);
         dc.DrawRectangle(BgBrush, null, new Rect(0, 0, w, h));
 
         var d = data;
         if (d == null)
         {
-            dc.DrawRectangle(LineBrush, null, new Rect(0, mh / 2, w, 1));
-            Text(dc, dpi, "Double-click a track to play it", w / 2, mh / 2 - 22, FaintBrush, 12, center: true);
+            dc.DrawRectangle(LineBrush, null, new Rect(0, my + mh / 2, w, 1));
+            if (!compact) Text(dc, dpi, "Double-click a track to play it", w / 2, my + mh / 2 - 22, FaintBrush, 12, center: true);
             return;
         }
 
         int pw = Math.Max(1, (int)Math.Round(w * dpi.DpiScaleX));
         int mph = Math.Max(1, (int)Math.Round(mh * dpi.DpiScaleY));
-        int oph = Math.Max(1, (int)Math.Round((OverviewHeight - 1) * dpi.DpiScaleY));
         if (mainA == null || mainA.PixelWidth != pw || mainA.PixelHeight != mph)
         {
             mainA = new WriteableBitmap(pw, mph, 96, 96, PixelFormats.Pbgra32, null);
             mainB = new WriteableBitmap(pw, mph, 96, 96, PixelFormats.Pbgra32, null);
             mainDirty = true;
         }
-        if (ovA == null || ovA.PixelWidth != pw || ovA.PixelHeight != oph)
-        {
-            ovA = new WriteableBitmap(pw, oph, 96, 96, PixelFormats.Pbgra32, null);
-            ovB = new WriteableBitmap(pw, oph, 96, 96, PixelFormats.Pbgra32, null);
-            ovDirty = true;
-        }
-        if (mainDirty) { Paint(mainA, mainB!, d, Start, Span, Bg, true); mainDirty = false; }
-        if (ovDirty) { Paint(ovA, ovB!, d, 0, Full, OvBg, false); ovDirty = false; }
+        if (mainDirty) { Paint(mainA, mainB!, d, Start, Span, Bg, !compact); mainDirty = false; }
 
         double start = Start, span = Span, full = Full, posBins = position * Bps;
+        double oh = OverviewHeight - 1;
 
-        // Main waveform: unplayed, then played clipped up to the playhead.
-        var mainRect = new Rect(0, 0, w, mh);
+        // Top lane: the whole track, with a box around the part shown below.
+        if (!compact)
+        {
+            int oph = Math.Max(1, (int)Math.Round(oh * dpi.DpiScaleY));
+            if (ovA == null || ovA.PixelWidth != pw || ovA.PixelHeight != oph)
+            {
+                ovA = new WriteableBitmap(pw, oph, 96, 96, PixelFormats.Pbgra32, null);
+                ovB = new WriteableBitmap(pw, oph, 96, 96, PixelFormats.Pbgra32, null);
+                ovDirty = true;
+            }
+            if (ovDirty) { Paint(ovA, ovB!, d, 0, Full, OvBg, false); ovDirty = false; }
+            var ovRect = new Rect(0, 0, w, oh);
+            dc.DrawImage(ovA, ovRect);
+            double opx = Math.Clamp(posBins / full * w, 0, w);
+            if (opx > 0)
+            {
+                dc.PushClip(new RectangleGeometry(new Rect(0, 0, opx, oh)));
+                dc.DrawImage(ovB, ovRect);
+                dc.Pop();
+            }
+            if (IsZoomed)
+            {
+                double x0 = start / full * w, x1 = (start + span) / full * w;
+                dc.DrawRectangle(ViewportFill, ViewportPen, new Rect(Math.Floor(x0) + 0.5, 0.5, Math.Max(3, x1 - x0 - 1), oh - 1));
+            }
+            dc.DrawRectangle(PlayheadBrush, null, new Rect(Math.Min(opx, w - 1), 0, 1, oh));
+            dc.DrawRectangle(LineBrush, null, new Rect(0, oh, w, 1));
+        }
+
+        // Main lane: unplayed, then played clipped up to the playhead.
+        var mainRect = new Rect(0, my, w, mh);
         dc.DrawImage(mainA, mainRect);
         double px = (posBins - start) / span * w;
         double clip = Math.Clamp(px, 0, w);
         if (clip > 0)
         {
-            dc.PushClip(new RectangleGeometry(new Rect(0, 0, clip, mh)));
+            dc.PushClip(new RectangleGeometry(new Rect(0, my, clip, mh)));
             dc.DrawImage(mainB, mainRect);
             dc.Pop();
         }
-        if (px >= -1 && px <= w + 1) dc.DrawRectangle(PlayheadBrush, null, new Rect(px - 1, 0, 2, mh));
-
-        // Overview strip.
-        double oy = mh + 1, oh = OverviewHeight - 1;
-        var ovRect = new Rect(0, oy, w, oh);
-        dc.DrawRectangle(LineBrush, null, new Rect(0, mh, w, 1));
-        dc.DrawImage(ovA, ovRect);
-        double opx = Math.Clamp(posBins / full * w, 0, w);
-        if (opx > 0)
-        {
-            dc.PushClip(new RectangleGeometry(new Rect(0, oy, opx, oh)));
-            dc.DrawImage(ovB, ovRect);
-            dc.Pop();
-        }
-        if (IsZoomed)
-        {
-            double x0 = start / full * w, x1 = (start + span) / full * w;
-            dc.DrawRectangle(ViewportFill, ViewportPen, new Rect(Math.Floor(x0) + 0.5, oy + 0.5, Math.Max(3, x1 - x0 - 1), oh - 1));
-        }
-        dc.DrawRectangle(PlayheadBrush, null, new Rect(Math.Min(opx, w - 1), oy, 1, oh));
+        if (px >= -1 && px <= w + 1) dc.DrawRectangle(PlayheadBrush, null, new Rect(px - 1, my, 2, mh));
 
         // Hover line with the time under the mouse.
         if (hoverX >= 0 && hoverX <= w && !(dragging && dragMoved && !dragOverview))
         {
+            bool inOv = hoverOverview && !compact;
             double sec = hoverOverview ? hoverX / w * full / Bps : (start + hoverX / w * span) / Bps;
-            if (hoverOverview) dc.DrawRectangle(HoverBrush, null, new Rect(hoverX, oy, 1, oh));
-            else dc.DrawRectangle(HoverBrush, null, new Rect(hoverX, 0, 1, mh));
-            double ly = hoverOverview ? mh - 20 : 22;
-            bool flip = hoverX > w - 60;
-            Text(dc, dpi, Fmt.Time(sec), flip ? hoverX - 6 : hoverX + 6, ly, TextBrush, 11, background: true, right: flip);
+            if (inOv) dc.DrawRectangle(HoverBrush, null, new Rect(hoverX, 0, 1, oh));
+            else dc.DrawRectangle(HoverBrush, null, new Rect(hoverX, my, 1, mh));
+            if (!compact)
+            {
+                double ly = inOv ? oh + 4 : my + 22;
+                bool flip = hoverX > w - 60;
+                Text(dc, dpi, Fmt.Time(sec), flip ? hoverX - 6 : hoverX + 6, ly, TextBrush, 11, background: true, right: flip);
+            }
         }
+        if (compact) return;
 
         // Labels.
-        if (info.Length > 0) Text(dc, dpi, info, 6, 4, TextBrush, 11, background: true);
+        if (info.Length > 0) Text(dc, dpi, info, 6, my + 4, TextBrush, 11, background: true);
         string status = d.Failed ? "Couldn't read this file's waveform" : !d.Complete ? "Analyzing…" : "";
         if (IsZoomed && follow && followPaused) status = (status.Length > 0 ? status + "   " : "") + "Follow paused";
         if (IsZoomed) status = (status.Length > 0 ? status + "   " : "") + $"{full / span:0.0}×";
-        if (status.Length > 0) Text(dc, dpi, status, w - 6, 4, DimBrush, 11, background: true, right: true);
+        if (status.Length > 0) Text(dc, dpi, status, w - 6, my + 4, DimBrush, 11, background: true, right: true);
         string time = $"{Fmt.Time(position)} / {Fmt.Time(duration)}   -{Fmt.Time(Math.Max(0, duration - position))}";
-        Text(dc, dpi, time, w - 6, mh - 19, TextBrush, 11, background: true, right: true, bold: true);
+        Text(dc, dpi, time, w - 6, h - 19, TextBrush, 11, background: true, right: true, bold: true);
     }
 
     int pw, ph;          // current paint target size
@@ -566,7 +584,7 @@ public sealed class WaveformView : FrameworkElement
 
     // ---------------------------------------------------------------- mouse
 
-    bool InOverview(Point p) => p.Y >= ActualHeight - OverviewHeight;
+    bool InOverview(Point p) => compact || p.Y < OverviewHeight;
 
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
@@ -574,7 +592,7 @@ public sealed class WaveformView : FrameworkElement
         if (data == null) return;
         var p = e.GetPosition(this);
         bool ov = InOverview(p);
-        if (e.ClickCount == 2 && !ov)
+        if (e.ClickCount == 2 && !ov && !compact)
         {
             suppressClick = true;
             ResetZoom();
@@ -598,7 +616,7 @@ public sealed class WaveformView : FrameworkElement
         var p = e.GetPosition(this);
         hoverX = p.X;
         hoverOverview = InOverview(p);
-        Cursor = hoverOverview ? Cursors.Hand : (dragging && dragMoved ? Cursors.SizeWE : Cursors.Arrow);
+        Cursor = hoverOverview || compact ? Cursors.Hand : (dragging && dragMoved ? Cursors.SizeWE : Cursors.Arrow);
         if (dragging)
         {
             if (dragOverview) SeekFromOverview(p.X);
@@ -640,7 +658,7 @@ public sealed class WaveformView : FrameworkElement
     protected override void OnMouseWheel(MouseWheelEventArgs e)
     {
         base.OnMouseWheel(e);
-        if (data == null) return;
+        if (data == null || compact) return;
         var p = e.GetPosition(this);
         double f = Math.Clamp(p.X / ActualWidth, 0, 1);
         double anchor = Start + f * Span;

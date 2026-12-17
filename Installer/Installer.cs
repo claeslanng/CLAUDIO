@@ -8,7 +8,7 @@ namespace ClaudioSetup;
 /// <summary>Installs CLAUDIO for the current Windows user (no admin rights needed).</summary>
 public static class Installer
 {
-    public const string Version = "1.1.0";
+    public const string Version = "1.2.0";
     const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\CLAUDIO";
 
     public static string InstallDir => Path.Combine(

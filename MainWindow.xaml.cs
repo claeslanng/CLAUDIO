@@ -52,6 +52,17 @@ public partial class MainWindow : Window
     readonly AppSettings settings;
     HotkeyManager? hotkeys;
     Track? current;
+    WaveformData? currentWave;
+    BitmapSource? currentArt;
+    readonly System.Collections.ObjectModel.ObservableCollection<Crate> crateItems = new();
+    readonly Crate allCrate = new() { Name = "All tracks", IsAll = true };
+    Crate? activeCrate;                       // null = all tracks
+    List<Track>? dragTracks;                  // tracks being dragged out of the playlist
+    readonly List<(string Text, Action Undo)> undoStack = new();
+    MiniPlayerWindow? mini;
+    CancellationTokenSource? loudnessCts;
+    double trackGainDb;
+    string? updateVersion;
     string[] searchTerms = Array.Empty<string>();
 
     public MainWindow()
@@ -96,6 +107,7 @@ public partial class MainWindow : Window
         var saved = Store.LoadPlaylist().Where(t => !string.IsNullOrEmpty(t.Path)).ToList();
         foreach (var t in saved) trackPaths.Add(t.Path);
         tracks.AddRange(saved.DistinctBy(t => t.Path, StringComparer.OrdinalIgnoreCase));
+        LoadCrates();
         sortColumn = Defs.Any(d => d.Id == settings.SortColumn) ? settings.SortColumn : null;
         sortDesc = settings.SortDescending;
         ApplySort();
@@ -124,8 +136,11 @@ public partial class MainWindow : Window
         var snapshot = tracks.ToList();
         Task.Run(() => { foreach (var t in snapshot) t.IsMissing = !File.Exists(t.Path); });
 
+        CheckForUpdate(manual: false);
+        if (settings.MiniMode) Dispatcher.BeginInvoke(EnterMini, DispatcherPriority.ApplicationIdle);
+
         var args = Environment.GetCommandLineArgs().Skip(1).Where(a => File.Exists(a) || Directory.Exists(a)).ToArray();
-        if (args.Length > 0) { AddPaths(args, playFirst: true); return; }
+        if (args.Length > 0) { AddPaths(args, playFirst: true, into: allCrate); return; }
 
         // Cue the last track (paused) where you left off.
         var last = tracks.FirstOrDefault(t => string.Equals(t.Path, settings.LastTrackPath, StringComparison.OrdinalIgnoreCase));
@@ -145,11 +160,15 @@ public partial class MainWindow : Window
     /// <summary>Called when CLAUDIO is launched again (e.g. a file opened from Explorer).</summary>
     public void OpenFromOtherInstance(string[] paths)
     {
+        if (mini != null) { mini.Activate(); if (paths.Length == 0) return; }
+        else
+        {
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         Show();
         Activate();
         Topmost = true;  // nudge to the front past Windows' focus rules
         Topmost = settings.AlwaysOnTop;
+        }
 
         if (paths.Length == 0) return;
         // Explorer starts one process per selected file: collect them briefly into one batch.
@@ -166,7 +185,7 @@ public partial class MainWindow : Window
         openTimer!.Stop();
         var batch = pendingOpen.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         pendingOpen.Clear();
-        AddPaths(batch, playFirst: true);
+        AddPaths(batch, playFirst: true, into: allCrate);
     }
 
     // ================================================================ playback
@@ -189,6 +208,11 @@ public partial class MainWindow : Window
         {
             if (current != null) current.IsPlaying = false;
             current = null;
+            currentWave = null;
+            SetArt(null);
+            mini?.SetTrack(null, null, 0, null);
+            UpdateKeyMatches();
+            UpdateNowPlaying();
             Wave.SetTrack(null, 0);
             Wave.InfoText = "";
             SetTitle(null);
@@ -207,10 +231,22 @@ public partial class MainWindow : Window
         if (startAt > 0 && startAt < dur - 1) player.Position = TimeSpan.FromSeconds(startAt);
         if (autoplay) player.Play();
 
-        var data = waves.Begin(t.Path, dur, t.Bpm, () => Dispatcher.BeginInvoke(() => { if (current == t) Wave.DataUpdated(); }));
+        var data = waves.Begin(t.Path, dur, t.Bpm, () => Dispatcher.BeginInvoke(() =>
+        {
+            if (current != t) return;
+            Wave.DataUpdated();
+            mini?.DataUpdated();
+        }));
+        currentWave = data;
         Wave.SetTrack(data, dur);
         Wave.InfoText = BuildInfo(t);
         SetTitle(t);
+        if (currentArt != null) SetArt(null);
+        mini?.SetTrack(t, data, dur, null);
+        LoadArt(t);
+        ApplyTrackGain(t);
+        UpdateKeyMatches();
+        UpdateNowPlaying();
         settings.LastTrackPath = t.Path;
         if (scroll) List.ScrollIntoView(t);
         UpdatePlayState();
@@ -318,15 +354,23 @@ public partial class MainWindow : Window
         Tick();
     }
 
-    void Tick() => Wave.SetPosition(current == null ? 0 : player.Position.TotalSeconds);
+    void Tick()
+    {
+        double pos = current == null ? 0 : player.Position.TotalSeconds;
+        Wave.SetPosition(pos);
+        mini?.Tick(pos, player.IsOpen ? player.Duration.TotalSeconds : 0);
+        UpdateNowTime();
+    }
 
     void UpdatePlayState()
     {
         bool playing = player.IsPlaying;
         PlayIcon.Data = (Geometry)FindResource(playing ? "IconPause" : "IconPlay");
         PlayButton.SetResourceReference(ForegroundProperty, playing ? "AccentBrightBrush" : "TextBrush");
-        if (playing && WindowState != WindowState.Minimized) tickTimer.Start();
+        if (playing && (WindowState != WindowState.Minimized || mini != null)) tickTimer.Start();
         else tickTimer.Stop();
+        mini?.SetPlaying(playing);
+        UpdateNowTime(force: true);
         Tick();
     }
 
@@ -335,7 +379,8 @@ public partial class MainWindow : Window
         ScheduleSettingsSave();
         settings.Volume = Math.Clamp(v, 0, 100);
         double x = settings.Volume / 100.0;
-        player.Volume = settings.Muted ? 0f : (float)(x * x);
+        double gain = Math.Pow(10, trackGainDb / 20);
+        player.Volume = settings.Muted ? 0f : (float)(x * x * gain);
         MuteButton.Content = settings.Muted || settings.Volume == 0 ? "" : "";
         MuteButton.ToolTip = settings.Muted ? "Unmute" : $"Mute  (volume {settings.Volume:0}%)";
     }
@@ -371,6 +416,7 @@ public partial class MainWindow : Window
     bool FilterTrack(object o)
     {
         var t = (Track)o;
+        if (activeCrate != null && !activeCrate.Contains(t.Path)) return false;
         if (settings.FavoritesOnly && !t.IsFavorite) return false;
         foreach (var term in searchTerms)
         {
@@ -412,6 +458,7 @@ public partial class MainWindow : Window
     DataTemplate MakeTemplate(ColumnDef d)
     {
         if (d.Path == null) return (DataTemplate)FindResource("StarCell");
+        if (d.Id == "key") return KeyCellTemplate();
         var f = new FrameworkElementFactory(typeof(TextBlock));
         f.SetBinding(TextBlock.TextProperty, new Binding(d.Path) { Mode = BindingMode.OneWay });
         f.SetValue(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis);
@@ -507,14 +554,23 @@ public partial class MainWindow : Window
         double secs = 0;
         foreach (Track t in view) { shown++; secs += t.Duration.TotalSeconds; }
         string dur = TotalTime(secs);
-        CountText.Text = shown == tracks.Count
-            ? $"{tracks.Count:N0} tracks  ·  {dur}"
-            : $"{shown:N0} of {tracks.Count:N0} tracks  ·  {dur}";
-        EmptyHint.Visibility = tracks.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        int total = activeCrate == null ? tracks.Count : activeCrate.Paths.Count(trackPaths.Contains);
+        string where = activeCrate == null ? "" : activeCrate.Name + "  ·  ";
+        CountText.Text = shown == total
+            ? $"{where}{total:N0} tracks  ·  {dur}"
+            : $"{where}{shown:N0} of {total:N0} tracks  ·  {dur}";
+        bool emptyCrate = activeCrate != null && total == 0 && tracks.Count > 0;
+        EmptyHint.Visibility = tracks.Count == 0 || emptyCrate ? Visibility.Visible : Visibility.Collapsed;
+        EmptyTitle.Text = emptyCrate ? $"{activeCrate!.Name} is empty" : "Drop music files or folders here";
+        EmptySub.Text = emptyCrate
+            ? "Drag tracks from All tracks onto it, or right-click tracks  →  Add to crate"
+            : "or use the menu  ☰  →  Add files / Add folder";
+        UpdateCrateCounts();
     }
 
-    async void AddPaths(string[] paths, bool playFirst = false)
+    async void AddPaths(string[] paths, bool playFirst = false, Crate? into = null)
     {
+        into ??= activeCrate;
         var files = await Task.Run(() => ExpandPaths(paths));
         var added = new List<Track>();
         var now = DateTime.Now;
@@ -526,6 +582,12 @@ public partial class MainWindow : Window
             added.Add(t);
         }
         if (added.Count > 0) tracks.AddRange(added);
+        int intoCrate = 0;
+        if (into != null && !into.IsAll && files.Count > 0)
+        {
+            intoCrate = into.Add(files);
+            if (intoCrate > 0) { SaveCrates(); view.Refresh(); }
+        }
         UpdateCount();
 
         if (playFirst && files.Count > 0)
@@ -536,11 +598,13 @@ public partial class MainWindow : Window
         if (added.Count == 0)
         {
             if (files.Count == 0) ShowToast("No supported audio files found");
+            else if (intoCrate > 0) ShowToast($"Added {intoCrate:N0} to {into!.Name}");
             return;
         }
-        ShowToast(added.Count == 1 ? $"Added {added[0].FileName}" : $"Added {added.Count:N0} tracks");
+        ShowToast((added.Count == 1 ? $"Added {added[0].FileName}" : $"Added {added.Count:N0} tracks") + (into != null && !into.IsAll ? $" to {into.Name}" : ""));
         await Task.Run(() => TagReader.ReadAll(added));
         if (sortColumn != null) view.Refresh();
+        UpdateKeyMatches();
         if (current != null && added.Contains(current)) Wave.InfoText = BuildInfo(current);
         UpdateCount();
         ScheduleSave();
@@ -572,12 +636,38 @@ public partial class MainWindow : Window
 
     List<Track> Selected() => List.SelectedItems.Cast<Track>().ToList();
 
-    void RemoveTracks(ICollection<Track> items)
+    /// <summary>Removes tracks from the library (and every crate). Files stay on disk.</summary>
+    void RemoveTracks(ICollection<Track> items, string? undoText = null)
     {
         if (items.Count == 0) return;
         int index = List.SelectedIndex;
+        if (undoText != null)
+        {
+            var set = new HashSet<Track>(items);
+            var positions = tracks.Select((t, i) => (t, i)).Where(x => set.Contains(x.t)).ToList();
+            var inCrates = crateItems.Where(c => !c.IsAll)
+                .Select(c => (c, paths: c.Paths.Where(p => set.Any(t => string.Equals(t.Path, p, StringComparison.OrdinalIgnoreCase))).ToList()))
+                .Where(x => x.paths.Count > 0).ToList();
+            PushUndo(undoText, () =>
+            {
+                foreach (var (t, i) in positions)
+                {
+                    if (!trackPaths.Add(t.Path)) continue;
+                    tracks.Insert(Math.Min(i, tracks.Count), t);
+                }
+                foreach (var (c, paths) in inCrates) c.Add(paths);
+                SaveCrates();
+                view.Refresh();
+                UpdateCount();
+                ScheduleSave();
+            });
+        }
         foreach (var t in items) trackPaths.Remove(t.Path);
         tracks.RemoveRange(items);
+        var gonePaths = items.Select(t => t.Path).ToList();
+        bool crateChanged = false;
+        foreach (var c in crateItems) if (!c.IsAll && c.Remove(gonePaths) > 0) crateChanged = true;
+        if (crateChanged) SaveCrates();
         if (view.Count > 0)
         {
             List.SelectedIndex = Math.Clamp(index, 0, view.Count - 1);
@@ -588,7 +678,45 @@ public partial class MainWindow : Window
         ScheduleSave();
     }
 
-    void RemoveSelected() => RemoveTracks(Selected());
+    void RemoveSelected()
+    {
+        var sel = Selected();
+        if (sel.Count == 0) return;
+        if (activeCrate != null) { RemoveFromCrate(activeCrate, sel); return; }
+        RemoveTracks(sel, sel.Count == 1 ? $"Removed {sel[0].DisplayName}" : $"Removed {sel.Count:N0} tracks");
+        ShowUndoToast();
+    }
+
+    void RemoveFromCrate(Crate c, List<Track> sel)
+    {
+        int index = List.SelectedIndex;
+        var paths = sel.Select(t => t.Path).ToList();
+        if (c.Remove(paths) == 0) return;
+        PushUndo(sel.Count == 1 ? $"Removed {sel[0].DisplayName} from {c.Name}" : $"Removed {sel.Count:N0} tracks from {c.Name}",
+            () => { c.Add(paths); SaveCrates(); view.Refresh(); UpdateCount(); });
+        SaveCrates();
+        view.Refresh();
+        if (view.Count > 0) List.SelectedIndex = Math.Clamp(index, 0, view.Count - 1);
+        UpdateCount();
+        ShowUndoToast();
+    }
+
+    void PushUndo(string text, Action undo)
+    {
+        undoStack.Add((text, undo));
+        if (undoStack.Count > 30) undoStack.RemoveAt(0);
+    }
+
+    void ShowUndoToast() { if (undoStack.Count > 0) ShowToast(undoStack[^1].Text + "   ·   Ctrl+Z to undo"); }
+
+    void Undo()
+    {
+        if (undoStack.Count == 0) { ShowToast("Nothing to undo"); return; }
+        var (text, undo) = undoStack[^1];
+        undoStack.RemoveAt(undoStack.Count - 1);
+        undo();
+        ShowToast("Undone: " + text);
+    }
 
     void TrashSelected()
     {
@@ -611,9 +739,14 @@ public partial class MainWindow : Window
             player.Close();
             current!.IsPlaying = false;
             current = null;
+            currentWave = null;
             Wave.SetTrack(null, 0);
             Wave.InfoText = "";
             SetTitle(null);
+            SetArt(null);
+            mini?.SetTrack(null, null, 0, null);
+            UpdateKeyMatches();
+            UpdateNowPlaying();
         }
 
         var existing = sel.Where(t => File.Exists(t.Path)).Select(t => t.Path).ToList();
@@ -652,6 +785,9 @@ public partial class MainWindow : Window
         if (playing != null) PlayTrack(playing, autoplay: wasPlaying, startAt: pos);
 
         if (sortColumn != null) view.Refresh();
+        UpdateKeyMatches();
+        UpdateNowPlaying();
+        mini?.SetInfo(current);
         ScheduleSave();
         ShowToast(errors.Count == 0
             ? (sel.Count == 1 ? $"Saved info for {sel[0].DisplayName}" : $"Saved info for {sel.Count} files")
@@ -670,26 +806,30 @@ public partial class MainWindow : Window
     {
         foreach (var t in tracks) t.IsMissing = !File.Exists(t.Path);
         var missing = tracks.Where(t => t.IsMissing && t != current).ToList();
-        RemoveTracks(missing);
-        ShowToast(missing.Count == 0 ? "No missing files" : $"Removed {missing.Count} missing files");
+        RemoveTracks(missing, $"Removed {missing.Count} missing files");
+        if (missing.Count == 0) ShowToast("No missing files"); else ShowUndoToast();
     }
 
     void ClearPlaylist()
     {
         if (tracks.Count == 0) return;
-        if (!DarkDialog.Confirm(this, "Clear playlist", $"Remove all {tracks.Count:N0} tracks from the playlist?\n\nYour files stay on disk.", "Clear playlist")) return;
+        if (!DarkDialog.Confirm(this, "Clear playlist", $"Remove all {tracks.Count:N0} tracks from CLAUDIO, and from your crates?\n\nYour files stay on disk. Ctrl+Z brings them back.", "Clear playlist")) return;
         waves.Cancel();
         player.Close();
+        if (current != null) current.IsPlaying = false;
         current = null;
+        currentWave = null;
         Wave.SetTrack(null, 0);
         Wave.InfoText = "";
         SetTitle(null);
-        trackPaths.Clear();
-        tracks.RemoveRange(tracks.ToList());
+        SetArt(null);
+        mini?.SetTrack(null, null, 0, null);
+        RemoveTracks(tracks.ToList(), "Cleared the playlist");
         shuffleHistory.Clear();
-        UpdateCount();
+        UpdateKeyMatches();
+        UpdateNowPlaying();
         UpdatePlayState();
-        ScheduleSave();
+        ShowUndoToast();
     }
 
     async void RefreshTags()
@@ -698,6 +838,8 @@ public partial class MainWindow : Window
         ShowToast($"Re-reading tags for {all.Count:N0} tracks…");
         await Task.Run(() => TagReader.ReadAll(all));
         if (sortColumn != null) view.Refresh();
+        UpdateKeyMatches();
+        UpdateNowPlaying();
         if (current != null) Wave.InfoText = BuildInfo(current);
         UpdateCount();
         ScheduleSave();
@@ -740,9 +882,18 @@ public partial class MainWindow : Window
     void MenuButton_Click(object sender, RoutedEventArgs e)
     {
         var m = new ContextMenu { PlacementTarget = MenuButton, Placement = PlacementMode.Bottom };
+        if (updateVersion != null)
+        {
+            m.Items.Add(Item($"Download CLAUDIO {updateVersion}…", OpenDownloadPage));
+            m.Items.Add(new Separator());
+        }
         m.Items.Add(Item("Add files…", AddFilesDialog, "Ctrl+O"));
         m.Items.Add(Item("Add folder…", AddFolderDialog, "Ctrl+Shift+O"));
+        m.Items.Add(Item("New crate…", () => { var c = NewCrate(); if (c != null) CrateList.SelectedItem = c; }, "Ctrl+N"));
+        m.Items.Add(Item("Undo", Undo, "Ctrl+Z", enabled: undoStack.Count > 0));
         m.Items.Add(new Separator());
+        m.Items.Add(Item("Mini player", EnterMini, "Ctrl+M"));
+        m.Items.Add(Item("Show crates", ToggleCrates, check: settings.ShowCrates));
         var cols = new MenuItem { Header = "Columns" };
         foreach (var i in ColumnMenuItems()) cols.Items.Add(i);
         m.Items.Add(cols);
@@ -757,12 +908,18 @@ public partial class MainWindow : Window
         }
         m.Items.Add(themes);
         m.Items.Add(Item("Follow playhead when zoomed", () => SetFollow(!settings.FollowPlayhead), "L", check: settings.FollowPlayhead));
+        m.Items.Add(PhraseMenu());
+        m.Items.Add(Item("Highlight key matches in green", ToggleKeyMatches, check: settings.HighlightKeyMatches));
+        m.Items.Add(Item("Even out volume between tracks", ToggleEvenVolume, check: settings.EvenVolume));
         m.Items.Add(new Separator());
         m.Items.Add(Item("Refresh tags", RefreshTags, enabled: tracks.Count > 0));
+        m.Items.Add(Item("Find duplicates", FindDuplicates, enabled: tracks.Count > 0));
+        m.Items.Add(Item("Find missing files…", LocateMissing, enabled: tracks.Count > 0));
         m.Items.Add(Item("Remove missing files", RemoveMissing, enabled: tracks.Count > 0));
         m.Items.Add(Item("Clear playlist", ClearPlaylist, enabled: tracks.Count > 0));
         m.Items.Add(new Separator());
         m.Items.Add(Item("Settings…", OpenSettings));
+        m.Items.Add(Item("Check for updates", () => CheckForUpdate(manual: true)));
         m.Items.Add(Item("Exit", Close, "Alt+F4"));
         m.IsOpen = true;
     }
@@ -778,7 +935,11 @@ public partial class MainWindow : Window
         m.Items.Add(Item(sel.All(t => t.IsFavorite) ? "Remove star" : "Star", () => ToggleFavorite(sel), "F"));
         m.Items.Add(Item(sel.Count == 1 ? "Edit info…" : $"Edit info of {sel.Count} files…", () => EditInfo(sel), "Ctrl+I"));
         m.Items.Add(new Separator());
-        m.Items.Add(Item(sel.Count == 1 ? "Remove from playlist" : $"Remove {sel.Count} from playlist", RemoveSelected, "Del"));
+        m.Items.Add(AddToCrateMenu(sel));
+        if (activeCrate != null)
+            m.Items.Add(Item(sel.Count == 1 ? $"Remove from {activeCrate.Name}" : $"Remove {sel.Count} from {activeCrate.Name}", RemoveSelected, "Del"));
+        m.Items.Add(Item(activeCrate != null ? (sel.Count == 1 ? "Remove from CLAUDIO" : $"Remove {sel.Count} from CLAUDIO") : (sel.Count == 1 ? "Remove from playlist" : $"Remove {sel.Count} from playlist"),
+            () => { RemoveTracks(sel, sel.Count == 1 ? $"Removed {sel[0].DisplayName}" : $"Removed {sel.Count:N0} tracks"); ShowUndoToast(); }, activeCrate != null ? "" : "Del"));
         m.Items.Add(Item(sel.Count == 1 ? "Move file to Recycle Bin" : $"Move {sel.Count} files to Recycle Bin", TrashSelected, "Shift+Del"));
         m.Items.Add(new Separator());
         m.Items.Add(Item("Show in Explorer", () => ShowInExplorer(sel[0]), enabled: sel.Count == 1));
@@ -788,8 +949,8 @@ public partial class MainWindow : Window
 
     void ApplySettingsToUi()
     {
-        BackButton.ToolTip = $"Jump back {settings.JumpBackSeconds:0.##} s  (Left)";
-        FwdButton.ToolTip = $"Jump forward {settings.JumpForwardSeconds:0.##} s  (Right)";
+        UpdateJumpTips();
+        ApplyCratesVisibility();
         Wave.FollowPlayhead = settings.FollowPlayhead;
         FollowButton.IsChecked = settings.FollowPlayhead;
         UpdateFollowTip();
@@ -845,6 +1006,7 @@ public partial class MainWindow : Window
         ScheduleSettingsSave();
         settings.WaveformStyle = s;
         Wave.WaveStyle = s;
+        mini?.ApplyTheme(Theme.Find(settings.Theme), s);
         StyleName.Text = StyleLabel(s);
     }
 
@@ -871,6 +1033,7 @@ public partial class MainWindow : Window
         Wave.Palette = theme.Wave;
         ThemeName.Text = theme.Name;
         ApplyIcon(theme);
+        mini?.ApplyTheme(theme, settings.WaveformStyle);
     }
 
     /// <summary>The taskbar and title-bar icon take the theme's colours.</summary>
@@ -920,6 +1083,11 @@ public partial class MainWindow : Window
         m.Items.Add(new Separator());
         m.Items.Add(Item("Follow playhead", () => SetFollow(!settings.FollowPlayhead), "L", check: settings.FollowPlayhead));
         m.Items.Add(Item("Reset zoom", Wave.ResetZoom, "Esc / double-click"));
+        m.Items.Add(new Separator());
+        m.Items.Add(Item($"Back {settings.PhraseBars} bars", () => JumpPhrase(-1), "Shift+Left"));
+        m.Items.Add(Item($"Forward {settings.PhraseBars} bars", () => JumpPhrase(1), "Shift+Right"));
+        m.Items.Add(Item("Next drop", JumpToNextDrop, "D"));
+        m.Items.Add(PhraseMenu());
     }
 
     void ToggleAlwaysOnTop()
@@ -1003,6 +1171,9 @@ public partial class MainWindow : Window
         if (key == Key.T && mods == ModifierKeys.Control) { ToggleAlwaysOnTop(); e.Handled = true; return; }
         if (key == Key.I && mods == ModifierKeys.Control && Selected().Count > 0) { EditInfo(Selected()); e.Handled = true; return; }
         if (key == Key.O && mods == (ModifierKeys.Control | ModifierKeys.Shift)) { AddFolderDialog(); e.Handled = true; return; }
+        if (key == Key.M && mods == ModifierKeys.Control) { ToggleMini(); e.Handled = true; return; }
+        if (key == Key.N && mods == ModifierKeys.Control) { var c = NewCrate(); if (c != null) CrateList.SelectedItem = c; e.Handled = true; return; }
+        if (key == Key.Z && mods == ModifierKeys.Control && Keyboard.FocusedElement is not TextBox) { Undo(); e.Handled = true; return; }
 
         if (Keyboard.FocusedElement is TextBox)
         {
@@ -1023,6 +1194,9 @@ public partial class MainWindow : Window
             case Key.Left when mods == ModifierKeys.None: Jump(-settings.JumpBackSeconds); break;
             case Key.Right when mods == ModifierKeys.None: Jump(settings.JumpForwardSeconds); break;
             case Key.Left when mods == ModifierKeys.Control: PlayPrevious(); break;
+            case Key.Left when mods == ModifierKeys.Shift: JumpPhrase(-1); break;
+            case Key.Right when mods == ModifierKeys.Shift: JumpPhrase(1); break;
+            case Key.D when mods == ModifierKeys.None: JumpToNextDrop(); break;
             case Key.Right when mods == ModifierKeys.Control: PlayNext(false); break;
             case Key.Delete when mods == ModifierKeys.None: RemoveSelected(); break;
             case Key.Delete when mods == ModifierKeys.Shift: TrashSelected(); break;
@@ -1102,9 +1276,10 @@ public partial class MainWindow : Window
         data.SetFileDropList(list);
 
         draggingOut = true;
+        dragTracks = tracks.Where(t => File.Exists(t.Path)).ToList();
         try { DragDrop.DoDragDrop(List, data, DragDropEffects.Copy | DragDropEffects.Link); }
         catch (Exception ex) { App.Log(ex); }
-        finally { draggingOut = false; }
+        finally { draggingOut = false; dragTracks = null; SetDropHighlight(null); }
     }
 
 
@@ -1152,6 +1327,7 @@ public partial class MainWindow : Window
     void Fwd_Click(object s, RoutedEventArgs e) => Jump(settings.JumpForwardSeconds);
     void Settings_Click(object s, RoutedEventArgs e) => OpenSettings();
     void Pin_Click(object s, RoutedEventArgs e) => ToggleAlwaysOnTop();
+    void Mini_Click(object s, RoutedEventArgs e) => EnterMini();
     void Min_Click(object s, RoutedEventArgs e) => WindowState = WindowState.Minimized;
     void Max_Click(object s, RoutedEventArgs e) => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
     void Close_Click(object s, RoutedEventArgs e) => Close();
@@ -1244,7 +1420,9 @@ public partial class MainWindow : Window
             settings.WindowWidth = b.Width; settings.WindowHeight = b.Height;
         }
         settings.Maximized = WindowState == WindowState.Maximized;
+        settings.MiniMode = mini != null;
         if (WaveRow.ActualHeight > 0) settings.WaveformHeight = WaveRow.ActualHeight;
+        if (settings.ShowCrates && CratesCol.ActualWidth >= 100) settings.CratesWidth = CratesCol.ActualWidth;
         settings.SortColumn = sortColumn;
         settings.SortDescending = sortDesc;
         settings.LastPosition = current != null ? player.Position.TotalSeconds : 0;
@@ -1291,6 +1469,11 @@ public partial class MainWindow : Window
         CaptureLayout();
         Store.SaveSettings(settings);
         Store.SavePlaylist(tracks.ToList());
+        Store.SaveCrates(UserCrates());
+        loudnessCts?.Cancel();
+        var m = mini;
+        mini = null;
+        m?.Close();
         tickTimer.Stop();
         waves.Cancel();
         hotkeys?.Dispose();
@@ -1313,6 +1496,7 @@ public partial class MainWindow : Window
     {
         ToastText.Text = message;
         Toast.Visibility = Visibility.Visible;
+        toastTimer.Interval = TimeSpan.FromSeconds(Math.Clamp(message.Length / 16.0, 3.5, 10));
         toastTimer.Stop();
         toastTimer.Start();
     }

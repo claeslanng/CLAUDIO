@@ -7,10 +7,15 @@ namespace Claudio.Services;
 
 public static class AppPaths
 {
+    /// <summary>Developer switch: CLAUDIO_PROFILE=test runs a separate copy with its own data and instance.</summary>
+    public static readonly string Profile = SafeProfile(Environment.GetEnvironmentVariable("CLAUDIO_PROFILE"));
     public static readonly string Dir =
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CLAUDIO");
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CLAUDIO" + (Profile.Length > 0 ? "-" + Profile : ""));
+
+    static string SafeProfile(string? p) => new string((p ?? "").Where(char.IsLetterOrDigit).Take(20).ToArray());
     public static string Settings => Path.Combine(Dir, "settings.json");
     public static string Playlist => Path.Combine(Dir, "playlist.json");
+    public static string Crates => Path.Combine(Dir, "crates.json");
     public static string WaveformCache => Path.Combine(Dir, "waveforms");
     public static string ErrorLog => Path.Combine(Dir, "error.log");
 }
@@ -51,6 +56,21 @@ public sealed class AppSettings
     public bool SortDescending { get; set; }
     public string? LastTrackPath { get; set; }
     public double LastPosition { get; set; }
+
+    public string? SelectedCrate { get; set; }
+    public bool ShowCrates { get; set; } = true;
+    public double CratesWidth { get; set; } = 180;
+    public bool HighlightKeyMatches { get; set; } = true;
+    public bool EvenVolume { get; set; } = true;
+    public bool CheckForUpdates { get; set; } = true;
+    public DateTime LastUpdateCheck { get; set; }
+    public string? SkippedVersion { get; set; }
+    public int PhraseBars { get; set; } = 16;
+
+    public bool MiniMode { get; set; }
+    public double MiniLeft { get; set; } = double.NaN;
+    public double MiniTop { get; set; } = double.NaN;
+    public double MiniWidth { get; set; } = 720;
 
     public Dictionary<HotkeyAction, Hotkey> Hotkeys { get; set; } = DefaultHotkeys();
 
@@ -100,6 +120,26 @@ public static class Store
     public static void SavePlaylist(List<Track> tracks)
     {
         lock (PlaylistLock) WriteAtomic(AppPaths.Playlist, JsonSerializer.Serialize(tracks, Options));
+    }
+
+    public static List<Crate> LoadCrates()
+    {
+        try
+        {
+            if (File.Exists(AppPaths.Crates))
+            {
+                var list = JsonSerializer.Deserialize<List<Crate>>(File.ReadAllText(AppPaths.Crates), Options) ?? new();
+                foreach (var c in list) c.Rebuild();
+                return list;
+            }
+        }
+        catch (Exception ex) { App.Log(ex); }
+        return new List<Crate>();
+    }
+
+    public static void SaveCrates(List<Crate> crates)
+    {
+        lock (PlaylistLock) WriteAtomic(AppPaths.Crates, JsonSerializer.Serialize(crates, Options));
     }
 
     static void WriteAtomic(string file, string text)

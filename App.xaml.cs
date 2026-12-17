@@ -37,7 +37,7 @@ public partial class App : Application
         }
 
         // Keep the Windows registration current (exe path, per-format icons) once you've opted in.
-        if (FileAssociation.IsRegistered())
+        if (AppPaths.Profile.Length == 0 && FileAssociation.IsRegistered())
         {
             try { FileAssociation.Register(Environment.ProcessPath!); }
             catch (Exception ex) { Log(ex); }

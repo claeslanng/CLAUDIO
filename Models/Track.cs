@@ -13,7 +13,8 @@ public sealed class Track : INotifyPropertyChanged
     double bpm;
     TimeSpan duration;
     DateTime dateAdded;
-    bool favorite, tagsLoaded, missing, playing;
+    bool favorite, tagsLoaded, missing, playing, keyMatch;
+    double loudness;
     int bitrate, sampleRate;
 
     public string Path { get => path; set => Set(ref path, value); }
@@ -36,6 +37,10 @@ public sealed class Track : INotifyPropertyChanged
 
     [JsonIgnore] public bool IsMissing { get => missing; set => Set(ref missing, value); }
     [JsonIgnore] public bool IsPlaying { get => playing; set => Set(ref playing, value); }
+    /// <summary>Mixes in key with the playing track (highlighted green).</summary>
+    [JsonIgnore] public bool IsKeyMatch { get => keyMatch; set => Set(ref keyMatch, value); }
+    /// <summary>Measured loudness in dBFS (RMS of the loud parts); 0 = not measured yet.</summary>
+    public double Loudness { get => loudness; set => Set(ref loudness, value); }
 
     [JsonIgnore] public string FileName => System.IO.Path.GetFileNameWithoutExtension(path);
     [JsonIgnore] public string DisplayTitle => title.Length > 0 ? title : FileName;
