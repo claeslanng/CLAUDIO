@@ -386,7 +386,9 @@
             <Setter.Value>
                 <ControlTemplate TargetType="ToolTip">
                     <Border Background="{DynamicResource TooltipBrush}" BorderBrush="{DynamicResource MenuBorderBrush}" BorderThickness="1" Padding="7,4">
-                        <ContentPresenter TextElement.Foreground="{DynamicResource TextBrush}" TextElement.FontSize="12"/>
+                        <!-- Set the font here: otherwise icon buttons pass their symbol font on to the tooltip text. -->
+                        <ContentPresenter TextElement.Foreground="{DynamicResource TextBrush}" TextElement.FontSize="12"
+                                          TextElement.FontFamily="Segoe UI" TextElement.FontWeight="Normal"/>
                     </Border>
                 </ControlTemplate>
             </Setter.Value>

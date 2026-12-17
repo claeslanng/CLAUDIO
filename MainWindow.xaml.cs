@@ -37,6 +37,8 @@ public partial class MainWindow : Window
         new("comment", "Comment", "Comment", nameof(Track.Comment), 180, false, TextAlignment.Left, (a, b) => Text.Compare(a.Comment, b.Comment)),
         new("added", "Date added", "Date added", nameof(Track.DateAddedText), 120, false, TextAlignment.Left, (a, b) => a.DateAdded.CompareTo(b.DateAdded)),
         new("file", "File name", "File name", nameof(Track.FileName), 260, false, TextAlignment.Left, (a, b) => Text.Compare(a.FileName, b.FileName)),
+        new("type", "Type", "File type", nameof(Track.FileType), 64, true, TextAlignment.Left,
+            (a, b) => { int c = Text.Compare(a.FileType, b.FileType); return c != 0 ? c : Text.Compare(a.DisplayName, b.DisplayName); }),
     };
 
     readonly TrackCollection tracks = new();
@@ -89,6 +91,7 @@ public partial class MainWindow : Window
 
         BuildColumns();
         WatchColumnLayout();
+        WatchColumnFit();
         List.ContextMenu = new ContextMenu();
         Wave.ContextMenu = new ContextMenu();
         Wave.ContextMenuOpening += Wave_ContextMenuOpening;
@@ -383,6 +386,7 @@ public partial class MainWindow : Window
         player.Volume = settings.Muted ? 0f : (float)(x * x * gain);
         MuteButton.Content = settings.Muted || settings.Volume == 0 ? "" : "";
         MuteButton.ToolTip = settings.Muted ? "Unmute" : $"Mute  (volume {settings.Volume:0}%)";
+        VolumeSlider.ToolTip = $"Volume {settings.Volume:0}%  (scroll to change)";
     }
 
     // ================================================================ playlist
@@ -462,9 +466,91 @@ public partial class MainWindow : Window
         ["comment"] = "\uE90A",  // speech bubble
         ["added"] = "\uE787",    // calendar
         ["file"] = "\uE8A5",     // document
+        ["type"] = "\uE8EC",     // tag
     };
 
-    static double MinHeaderWidth(ColumnDef d) => d.Id switch { "time" => 70, "key" => 66, "bpm" => 68, _ => 20 };
+    static double MinHeaderWidth(ColumnDef d) => d.Id switch { "time" => 70, "key" => 66, "bpm" => 68, "type" => 64, _ => 20 };
+
+    // ================================================================ columns fill the window
+
+    /// <summary>Text columns stretch with the window; the rest keep their width.</summary>
+    static bool IsFlexible(string id) => id is "artist" or "title" or "album" or "comment" or "file";
+    const double MinFlexWidth = 60;
+    bool fitting;
+    ScrollViewer? listScroller;
+
+    /// <summary>Sizes the text columns so all visible columns exactly fill the list (no sideways scrolling).
+    /// <paramref name="keep"/> is a column you just resized: it keeps its new width and the others make room.</summary>
+    void FitColumns(GridViewColumn? keep = null)
+    {
+        if (fitting || !IsLoaded) return;
+        listScroller ??= FindChild<ScrollViewer>(List);
+        double avail = List.ActualWidth - 4;
+        if (listScroller?.ComputedVerticalScrollBarVisibility == Visibility.Visible) avail -= SystemParameters.VerticalScrollBarWidth;
+        if (avail < 100) return;
+
+        static double W(GridViewColumn c) => double.IsNaN(c.Width) ? c.ActualWidth : c.Width;
+        var visible = GridV.Columns.ToList();
+        var flex = visible.Where(c => IsFlexible(columnDefs[c].Id)).ToList();
+        double fixedSum = visible.Where(c => !flex.Contains(c)).Sum(W);
+        if (flex.Count == 0) return;
+
+        fitting = true;
+        try
+        {
+            var others = flex.Where(c => c != keep).ToList();
+            double room = avail - fixedSum;
+            if (keep != null && flex.Contains(keep))
+            {
+                // The column you dragged keeps its width, as long as the others still get their minimum.
+                double kw = Math.Clamp(W(keep), MinFlexWidth, Math.Max(MinFlexWidth, room - others.Count * MinFlexWidth));
+                keep.Width = Math.Floor(kw);
+                room -= keep.Width;
+            }
+            if (others.Count == 0) return;
+            double sum = others.Sum(W);
+            if (sum <= 0) sum = others.Count;
+            double used = 0;
+            for (int i = 0; i < others.Count; i++)
+            {
+                var c = others[i];
+                double w = i == others.Count - 1 ? room - used : Math.Floor(Math.Max(MinFlexWidth, W(c) / sum * room));
+                c.Width = Math.Max(MinFlexWidth, w);
+                used += c.Width;
+            }
+        }
+        finally { fitting = false; }
+    }
+
+    static T? FindChild<T>(DependencyObject parent) where T : DependencyObject
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var c = VisualTreeHelper.GetChild(parent, i);
+            if (c is T t) return t;
+            if (FindChild<T>(c) is { } r) return r;
+        }
+        return null;
+    }
+
+    void WatchColumnFit()
+    {
+        List.SizeChanged += (_, _) => FitColumns();
+        GridV.Columns.CollectionChanged += (_, _) => Dispatcher.BeginInvoke(() => FitColumns(), DispatcherPriority.Loaded);
+        List.Loaded += (_, _) =>
+        {
+            listScroller = FindChild<ScrollViewer>(List);
+            if (listScroller != null)
+                listScroller.ScrollChanged += (_, e) => { if (e.ViewportWidthChange != 0) FitColumns(); };
+            Dispatcher.BeginInvoke(() => FitColumns(), DispatcherPriority.Loaded);
+        };
+        // A column header's grip: the resized column keeps its width, the text columns make room.
+        AddHandler(Thumb.DragCompletedEvent, new DragCompletedEventHandler((_, e) =>
+        {
+            if (e.OriginalSource is Thumb { TemplatedParent: GridViewColumnHeader { Column: { } col } }) FitColumns(col);
+            else FitColumns();
+        }));
+    }
 
     /// <summary>A column header: small icon, name, and the sort arrow when sorted by it.</summary>
     static object HeaderFor(ColumnDef d, string? sortArrow)
@@ -503,6 +589,29 @@ public partial class MainWindow : Window
             var id = d.Id;
             yield return Item(d.Menu, () => ToggleColumn(id), check: GridV.Columns.Contains(columns[id]));
         }
+    }
+
+    /// <summary>Sort by any column (also hidden ones), the way a header click does.</summary>
+    MenuItem SortMenu()
+    {
+        var m = new MenuItem { Header = "Sort by" };
+        m.Items.Add(Item("Playlist order", () => SetSort(null, false), check: sortColumn == null));
+        m.Items.Add(new Separator());
+        foreach (var d in Defs)
+        {
+            var id = d.Id;
+            m.Items.Add(Item(d.Menu, () => SetSort(id, sortColumn == id && !sortDesc), check: sortColumn == id));
+        }
+        m.Items.Add(new Separator());
+        m.Items.Add(Item("Descending", () => SetSort(sortColumn, !sortDesc), check: sortDesc, enabled: sortColumn != null));
+        return m;
+    }
+
+    void SetSort(string? id, bool desc)
+    {
+        sortColumn = id;
+        sortDesc = id != null && desc;
+        ApplySort();
     }
 
     void ToggleColumn(string id)
@@ -926,6 +1035,7 @@ public partial class MainWindow : Window
         var cols = new MenuItem { Header = "Columns" };
         foreach (var i in ColumnMenuItems()) cols.Items.Add(i);
         m.Items.Add(cols);
+        m.Items.Add(SortMenu());
         m.Items.Add(Item("Show favorites only", ToggleFavFilter, check: settings.FavoritesOnly));
         m.Items.Add(Item("Always on top", ToggleAlwaysOnTop, "Ctrl+T", check: settings.AlwaysOnTop));
         m.Items.Add(StyleMenu());
@@ -990,6 +1100,7 @@ public partial class MainWindow : Window
         ThemeName.Text = theme.Name;
         ApplyIcon(theme);
         ShuffleButton.IsChecked = settings.Shuffle;
+        UpdateShuffleTip();
         FavFilterButton.IsChecked = settings.FavoritesOnly;
         UpdateRepeatButton();
         UpdateAlwaysOnTop();
@@ -1367,7 +1478,10 @@ public partial class MainWindow : Window
         ScheduleSettingsSave();
         settings.Shuffle = ShuffleButton.IsChecked == true;
         shuffleHistory.Clear();
+        UpdateShuffleTip();
     }
+
+    void UpdateShuffleTip() => ShuffleButton.ToolTip = settings.Shuffle ? "Shuffle: on" : "Shuffle: off";
 
     void Repeat_Click(object s, RoutedEventArgs e)
     {

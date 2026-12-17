@@ -211,6 +211,7 @@ public partial class MainWindow
         CratesCol.Width = show ? new GridLength(Math.Clamp(settings.CratesWidth, 120, 360)) : new GridLength(0);
         CratesSplitCol.Width = new GridLength(show ? 4 : 0);
         if (!show && activeCrate != null) CrateList.SelectedItem = allCrate;
+        Dispatcher.BeginInvoke(() => FitColumns(), System.Windows.Threading.DispatcherPriority.Loaded);
     }
 
     // ---------------------------------------------------------------- export

@@ -19,6 +19,7 @@ Download: https://claeslanng.shop/apps/#claudio
 - Even out volume: each track's loudness is measured the first time it plays, and loud masters are turned down to match.
 - Find duplicates, find moved files in a folder, remove missing files, and Ctrl+Z to undo removals.
 - Select several tracks and drag them into rekordbox, a DAW or a folder.
+- Columns fill the window (text columns stretch), sort by any column including file type (header click or ☰ → Sort by).
 - Yellow-star favorites, an ID3 tag editor, columns that remember their width, eight themes, global hotkeys,
   always on top, single instance, and per-format file icons when CLAUDIO is the default player.
 - Checks claeslanng.shop once a day for a new version (Settings file: `CheckForUpdates`).
@@ -48,6 +49,7 @@ Playlist, settings and the waveform cache live in `%LOCALAPPDATA%\CLAUDIO`.
 
 | Version | Date | Changes |
 |---|---|---|
+| 1.2.2 | 2026-12-17 | Columns fit the window automatically; File type column and a Sort by menu; tooltips on icon buttons no longer show boxes; Shuffle and volume tooltips |
 | 1.2.1 | 2026-12-17 | Smooth animated zoom in the waveform; icons in the column headers; Key sorts around the Camelot wheel |
 | 1.2.0 | 2026-12-17 | Crates with rekordbox/M3U8 export; Camelot key colors and green key matches; two-lane waveform; bar and drop jumps; mini player; album art; even volume; duplicates, find moved files, undo; update check |
 | 1.1.0 | 2026-12-17 | Drag selected tracks out to other apps; status bar with selection count, time and size |

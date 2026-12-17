@@ -17,7 +17,7 @@ public sealed class Track : INotifyPropertyChanged
     double loudness;
     int bitrate, sampleRate;
 
-    public string Path { get => path; set => Set(ref path, value); }
+    public string Path { get => path; set { if (Set(ref path, value)) { Changed(nameof(FileName)); Changed(nameof(FileType)); } } }
     public string Artist { get => artist; set { if (Set(ref artist, value)) Changed(nameof(DisplayName)); } }
     public string Title
     {
@@ -43,6 +43,8 @@ public sealed class Track : INotifyPropertyChanged
     public double Loudness { get => loudness; set => Set(ref loudness, value); }
 
     [JsonIgnore] public string FileName => System.IO.Path.GetFileNameWithoutExtension(path);
+    /// <summary>"MP3", "WAV", "FLAC" … from the file extension.</summary>
+    [JsonIgnore] public string FileType => System.IO.Path.GetExtension(path).TrimStart('.').ToUpperInvariant();
     [JsonIgnore] public string DisplayTitle => title.Length > 0 ? title : FileName;
     [JsonIgnore] public string DisplayName => artist.Length > 0 ? $"{artist} - {DisplayTitle}" : DisplayTitle;
     [JsonIgnore] public string DurationText => duration <= TimeSpan.Zero ? "" : Fmt.Time(duration.TotalSeconds);
