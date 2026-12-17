@@ -1,0 +1,13 @@
+bin/
+obj/
+publish/
+Installer/bin/
+Installer/obj/
+Installer/out/
+.vs/
+*.user
+*.exe
+
+# Design scratch and local notes, not part of the app
+/*.png
+/*.csv

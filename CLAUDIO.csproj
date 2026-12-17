@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>CLAUDIO</AssemblyName>
+    <RootNamespace>Claudio</RootNamespace>
+    <Product>CLAUDIO</Product>
+    <Version>1.1.0</Version>
+    <ApplicationIcon>Assets\claudio.ico</ApplicationIcon>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <TieredPGO>true</TieredPGO>
+    <!-- The installer is its own project in Installer\ -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);Installer\**;publish\**</DefaultItemExcludes>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="NAudio" Version="2.2.1" />
+    <PackageReference Include="NAudio.Vorbis" Version="1.5.0" />
+    <PackageReference Include="TagLibSharp" Version="2.3.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\claudio.ico" />
+    <Resource Include="Assets\Icons\*.ico" />
+    <Resource Include="Assets\FileIcons\*.ico" />
+  </ItemGroup>
+
+</Project>

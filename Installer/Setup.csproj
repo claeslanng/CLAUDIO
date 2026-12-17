@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>CLAUDIOSetup</AssemblyName>
+    <RootNamespace>ClaudioSetup</RootNamespace>
+    <Product>CLAUDIO Setup</Product>
+    <Version>1.1.0</Version>
+    <ApplicationIcon>..\Assets\claudio.ico</ApplicationIcon>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The app being installed: build CLAUDIO's publish folder first. -->
+    <EmbeddedResource Include="..\publish\CLAUDIO.exe" LogicalName="CLAUDIO.exe" />
+    <Resource Include="..\Assets\Icons\Vinyl.ico" Link="Vinyl.ico" />
+  </ItemGroup>
+
+</Project>
