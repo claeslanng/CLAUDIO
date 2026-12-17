@@ -39,3 +39,10 @@ Playlist, settings and the waveform cache live in `%LOCALAPPDATA%\CLAUDIO`.
 |---|---|---|
 | 1.1.0 | 2026-12-17 | Drag selected tracks out to other apps; status bar with selection count, time and size |
 | 1.0.0 | 2026-12-04 | First release |
+
+## License
+
+CLAUDIO is free software, licensed under the [GNU Affero General Public License v3.0](LICENSE) (AGPLv3).
+You may use, study, share and modify it. If you distribute a modified version, you must share its source
+under the same license. Built with [NAudio](https://github.com/naudio/NAudio) and NAudio.Vorbis (MIT) and
+[TagLib#](https://github.com/mono/taglib-sharp) (LGPL 2.1).
